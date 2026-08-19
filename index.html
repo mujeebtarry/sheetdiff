@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sheetdiff — compare two spreadsheets in your browser</title>
+<meta name="description" content="Compare two CSV or Excel files, ignore the columns you don't care about, and see only what actually changed. Nothing is uploaded.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{
+  --ink:#151A21;
+  --ink-2:#4A5560;
+  --ink-3:#7C8792;
+  --rule:#D8DDE3;
+  --rule-soft:#E9ECF0;
+  --surface:#FFFFFF;
+  --field:#F2F4F7;
+  --page:#EDF0F3;
+  --signal:#1B3FAE;
+  --signal-soft:#E4E9F8;
+  --gone:#B03A44;
+  --gone-soft:#FBE7E8;
+  --new:#146A50;
+  --new-soft:#E1F2EC;
+  --moved:#8A5A00;
+  --moved-soft:#FBEFD9;
+  --mono:"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --sans:"IBM Plex Sans", system-ui, -apple-system, sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:var(--page);
+  color:var(--ink);
+  font-family:var(--sans);
+  font-size:15px;
+  line-height:1.5;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:1180px;margin:0 auto;padding:0 20px 80px}
+
+/* ---------- masthead ---------- */
+.masthead{
+  display:flex;align-items:baseline;justify-content:space-between;
+  gap:16px;flex-wrap:wrap;
+  padding:26px 0 18px;
+  border-bottom:1px solid var(--rule);
+}
+.brand{
+  font-family:var(--mono);font-weight:600;font-size:19px;
+  letter-spacing:-0.02em;margin:0;
+}
+.brand span{color:var(--signal)}
+.claim{
+  font-family:var(--mono);font-size:12px;color:var(--ink-3);
+  letter-spacing:0.02em;margin:0;
+}
+.claim b{color:var(--ink-2);font-weight:500}
+
+/* ---------- intake ---------- */
+.intake{
+  display:grid;grid-template-columns:1fr 1fr;gap:1px;
+  background:var(--rule);
+  border:1px solid var(--rule);
+  margin-top:26px;
+}
+.slot{
+  background:var(--surface);
+  padding:22px 20px 20px;
+  min-height:150px;
+  display:flex;flex-direction:column;gap:10px;
+  position:relative;
+  transition:background .12s ease;
+}
+.slot.is-over{background:var(--signal-soft)}
+.slot-tag{
+  font-family:var(--mono);font-size:11px;font-weight:600;
+  letter-spacing:0.14em;color:var(--ink-3);
+}
+.slot-tag em{font-style:normal;color:var(--signal)}
+.slot-prompt{font-size:14px;color:var(--ink-2);margin:0}
+.slot-file{
+  font-family:var(--mono);font-size:14px;font-weight:500;
+  word-break:break-all;line-height:1.35;
+}
+.slot-meta{font-family:var(--mono);font-size:12px;color:var(--ink-3)}
+.slot-actions{margin-top:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+
+.btn{
+  font-family:var(--mono);font-size:12px;font-weight:500;
+  padding:7px 13px;border:1px solid var(--rule);background:var(--field);
+  color:var(--ink);border-radius:2px;cursor:pointer;
+  transition:border-color .12s ease, background .12s ease;
+}
+.btn:hover{border-color:var(--ink-3)}
+.btn:focus-visible{outline:2px solid var(--signal);outline-offset:2px}
+.btn-primary{background:var(--signal);border-color:var(--signal);color:#fff}
+.btn-primary:hover{background:#153290;border-color:#153290}
+.btn-primary:disabled{background:var(--rule);border-color:var(--rule);color:var(--ink-3);cursor:not-allowed}
+.btn-quiet{background:transparent;border-color:transparent;color:var(--ink-3);padding-left:4px;padding-right:4px}
+.btn-quiet:hover{color:var(--ink);border-color:transparent;text-decoration:underline}
+
+/* ---------- controls ---------- */
+.controls{
+  background:var(--surface);
+  border:1px solid var(--rule);border-top:none;
+  padding:18px 20px;
+  display:none;
+}
+.controls.on{display:block}
+.ctl-row{display:flex;gap:22px;align-items:flex-start;flex-wrap:wrap}
+.ctl{display:flex;flex-direction:column;gap:7px;min-width:0}
+.ctl-label{
+  font-family:var(--mono);font-size:11px;font-weight:600;
+  letter-spacing:0.14em;color:var(--ink-3);
+}
+select{
+  font-family:var(--mono);font-size:13px;
+  padding:7px 10px;border:1px solid var(--rule);background:var(--field);
+  color:var(--ink);border-radius:2px;max-width:230px;
+}
+select:focus-visible{outline:2px solid var(--signal);outline-offset:1px}
+
+/* the signature: ignore rail */
+.rail{flex:1 1 340px;min-width:0}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{
+  font-family:var(--mono);font-size:12px;
+  padding:6px 10px;border:1px solid var(--rule);background:var(--field);
+  color:var(--ink);border-radius:2px;cursor:pointer;
+  display:inline-flex;align-items:center;gap:7px;
+  transition:opacity .12s ease, border-color .12s ease;
+}
+.chip:hover{border-color:var(--ink-3)}
+.chip:focus-visible{outline:2px solid var(--signal);outline-offset:2px}
+.chip .n{
+  font-size:11px;color:var(--gone);font-weight:600;
+  font-variant-numeric:tabular-nums;
+}
+.chip.muted{opacity:.42;text-decoration:line-through;background:transparent}
+.chip.muted .n{color:var(--ink-3)}
+.chip.clean .n{color:var(--ink-3)}
+.rail-hint{font-family:var(--mono);font-size:11px;color:var(--ink-3);margin-top:8px}
+
+/* ---------- verdict ---------- */
+.verdict{
+  display:none;
+  background:var(--ink);color:#fff;
+  padding:20px 20px 18px;
+  border:1px solid var(--ink);
+}
+.verdict.on{display:block}
+.tally{display:flex;gap:34px;flex-wrap:wrap;align-items:flex-end}
+.tally-item{display:flex;flex-direction:column;gap:2px}
+.tally-n{
+  font-family:var(--mono);font-size:34px;font-weight:600;
+  line-height:1;letter-spacing:-0.03em;font-variant-numeric:tabular-nums;
+}
+.tally-k{
+  font-family:var(--mono);font-size:11px;letter-spacing:0.14em;
+  color:#98A3AE;
+}
+.tally-item.lead .tally-n{color:#FFC96B}
+.tally-item.gone .tally-n{color:#FF9AA2}
+.tally-item.new .tally-n{color:#7FD9BA}
+.verdict-note{
+  font-family:var(--mono);font-size:12px;color:#98A3AE;
+  margin:16px 0 0;padding-top:14px;border-top:1px solid #2C333C;
+  display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;align-items:center;
+}
+.pulse{animation:tick .3s ease}
+@keyframes tick{0%{transform:translateY(-3px);opacity:.4}100%{transform:none;opacity:1}}
+
+/* ---------- results ---------- */
+.results{display:none;margin-top:0}
+.results.on{display:block}
+.filters{
+  display:flex;gap:2px;padding:12px 0 0;flex-wrap:wrap;
+}
+.tab{
+  font-family:var(--mono);font-size:12px;
+  padding:8px 13px;border:1px solid var(--rule);border-bottom:none;
+  background:var(--field);color:var(--ink-2);cursor:pointer;
+  border-radius:2px 2px 0 0;
+}
+.tab[aria-selected=true]{background:var(--surface);color:var(--ink);font-weight:600}
+.tab:focus-visible{outline:2px solid var(--signal);outline-offset:-2px}
+.grid-scroll{
+  background:var(--surface);border:1px solid var(--rule);
+  overflow:auto;max-height:66vh;
+}
+table{border-collapse:collapse;width:100%;font-family:var(--mono);font-size:12.5px}
+th,td{
+  padding:7px 11px;text-align:left;white-space:nowrap;
+  border-bottom:1px solid var(--rule-soft);border-right:1px solid var(--rule-soft);
+}
+thead th{
+  position:sticky;top:0;z-index:2;background:var(--field);
+  font-weight:600;font-size:11px;letter-spacing:0.06em;color:var(--ink-2);
+}
+thead th.ignored{color:var(--ink-3);text-decoration:line-through;font-weight:400}
+tbody tr:hover td{background:#FAFBFC}
+td.side{
+  font-size:10px;letter-spacing:0.1em;color:var(--ink-3);
+  background:var(--field);position:sticky;left:0;z-index:1;
+  border-right:1px solid var(--rule);
+}
+td.cell-diff{background:var(--moved-soft);color:var(--moved);font-weight:500}
+td.cell-ignored{color:var(--ink-3);opacity:.5}
+tr.rowA td.side{border-bottom-color:transparent}
+tr.rowB td{border-bottom:1px solid var(--rule)}
+tr.only-a td.side{background:var(--gone-soft);color:var(--gone)}
+tr.only-b td.side{background:var(--new-soft);color:var(--new)}
+.empty{
+  padding:44px 20px;text-align:center;font-family:var(--mono);
+  font-size:13px;color:var(--ink-3);
+}
+
+/* ---------- footnote ---------- */
+.foot{
+  margin-top:36px;padding-top:18px;border-top:1px solid var(--rule);
+  font-size:13px;color:var(--ink-2);display:flex;gap:26px;flex-wrap:wrap;
+}
+.foot p{margin:0;max-width:330px}
+.foot strong{font-family:var(--mono);font-size:11px;letter-spacing:0.14em;
+  display:block;color:var(--ink-3);font-weight:600;margin-bottom:5px}
+.alert{
+  font-family:var(--mono);font-size:12px;color:var(--gone);
+  background:var(--gone-soft);border:1px solid #F0C9CC;
+  padding:9px 12px;margin-top:14px;display:none;
+}
+.alert.on{display:block}
+
+@media (max-width:720px){
+  .intake{grid-template-columns:1fr}
+  .tally{gap:20px}
+  .tally-n{font-size:27px}
+}
+@media (prefers-reduced-motion:reduce){
+  *{animation:none !important;transition:none !important}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="masthead">
+    <h1 class="brand">sheet<span>diff</span></h1>
+    <p class="claim">Files are read <b>in this browser</b>. Nothing is uploaded.</p>
+  </header>
+
+  <section class="intake">
+    <div class="slot" id="slotA">
+      <span class="slot-tag"><em>A</em> &nbsp;BASELINE</span>
+      <p class="slot-prompt" id="promptA">Drop a CSV or Excel file here.</p>
+      <div class="slot-actions">
+        <label class="btn" for="fileA" tabindex="0">Choose file</label>
+        <input type="file" id="fileA" accept=".csv,.tsv,.txt,.xlsx,.xls">
+        <button class="btn btn-quiet" id="sampleBtn">Load sample data</button>
+      </div>
+    </div>
+    <div class="slot" id="slotB">
+      <span class="slot-tag"><em>B</em> &nbsp;COMPARED</span>
+      <p class="slot-prompt" id="promptB">Drop the second file here.</p>
+      <div class="slot-actions">
+        <label class="btn" for="fileB" tabindex="0">Choose file</label>
+        <input type="file" id="fileB" accept=".csv,.tsv,.txt,.xlsx,.xls">
+      </div>
+    </div>
+  </section>
+
+  <div class="alert" id="alert"></div>
+
+  <section class="controls" id="controls">
+    <div class="ctl-row">
+      <div class="ctl">
+        <span class="ctl-label">MATCH ROWS BY</span>
+        <select id="keySelect"></select>
+      </div>
+      <div class="ctl rail">
+        <span class="ctl-label">COLUMNS &mdash; CLICK TO IGNORE</span>
+        <div class="chips" id="chips"></div>
+        <p class="rail-hint" id="railHint">Number beside each column is how many rows differ there.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="verdict" id="verdict">
+    <div class="tally">
+      <div class="tally-item lead">
+        <span class="tally-n" id="nChanged">0</span>
+        <span class="tally-k">CHANGED</span>
+      </div>
+      <div class="tally-item gone">
+        <span class="tally-n" id="nOnlyA">0</span>
+        <span class="tally-k">ONLY IN A</span>
+      </div>
+      <div class="tally-item new">
+        <span class="tally-n" id="nOnlyB">0</span>
+        <span class="tally-k">ONLY IN B</span>
+      </div>
+      <div class="tally-item">
+        <span class="tally-n" id="nSame">0</span>
+        <span class="tally-k">IDENTICAL</span>
+      </div>
+    </div>
+    <p class="verdict-note">
+      <span id="scopeNote"></span>
+      <button class="btn" id="exportBtn">Download report (CSV)</button>
+    </p>
+  </section>
+
+  <section class="results" id="results">
+    <div class="filters" role="tablist">
+      <button class="tab" role="tab" data-view="changed" aria-selected="true">Changed</button>
+      <button class="tab" role="tab" data-view="onlyA" aria-selected="false">Only in A</button>
+      <button class="tab" role="tab" data-view="onlyB" aria-selected="false">Only in B</button>
+      <button class="tab" role="tab" data-view="all" aria-selected="false">Everything</button>
+    </div>
+    <div class="grid-scroll" id="gridScroll"></div>
+  </section>
+
+  <footer class="foot">
+    <p><strong>PRIVACY</strong>Your files never leave this page. There is no server, no account, and no storage — reload and it's gone.</p>
+    <p><strong>SUPPORTED</strong>CSV, TSV, XLSX and XLS. The first sheet and the first row as headers.</p>
+    <p><strong>MATCHING</strong>Pick a key column to pair rows by ID. Choose "row position" when the files have no stable key.</p>
+  </footer>
+
+</div>
+
+<script>
+"use strict";
+
+var A = null, B = null;
+var ignored = {};
+var view = "changed";
+var model = null;
+
+/* ---------- parsing ---------- */
+
+function splitCSVLine(line, delim){
+  var out = [], cur = "", q = false, i;
+  for(i = 0; i < line.length; i++){
+    var c = line[i];
+    if(q){
+      if(c === '"'){
+        if(line[i+1] === '"'){ cur += '"'; i++; }
+        else q = false;
+      } else cur += c;
+    } else {
+      if(c === '"') q = true;
+      else if(c === delim){ out.push(cur); cur = ""; }
+      else cur += c;
+    }
+  }
+  out.push(cur);
+  return out;
+}
+
+function parseDelimited(text){
+  text = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  var first = text.split("\n")[0] || "";
+  var delim = (first.split("\t").length > first.split(",").length) ? "\t" : ",";
+  var lines = text.split("\n").filter(function(l){ return l.trim() !== ""; });
+  if(!lines.length) throw new Error("That file has no readable rows.");
+  var headers = splitCSVLine(lines[0], delim).map(function(h, i){
+    h = h.trim();
+    return h === "" ? ("column_" + (i + 1)) : h;
+  });
+  var rows = lines.slice(1).map(function(l){
+    var vals = splitCSVLine(l, delim), o = {};
+    headers.forEach(function(h, i){ o[h] = (vals[i] === undefined ? "" : String(vals[i]).trim()); });
+    return o;
+  });
+  return { headers: headers, rows: rows };
+}
+
+function parseSheet(buf){
+  if(typeof XLSX === "undefined") throw new Error("Excel support did not load. Check your connection, or save the file as CSV.");
+  var wb = XLSX.read(buf, { type: "array" });
+  var sheet = wb.Sheets[wb.SheetNames[0]];
+  var aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: "" });
+  aoa = aoa.filter(function(r){ return r.some(function(c){ return String(c).trim() !== ""; }); });
+  if(!aoa.length) throw new Error("That sheet is empty.");
+  var headers = aoa[0].map(function(h, i){
+    h = String(h).trim();
+    return h === "" ? ("column_" + (i + 1)) : h;
+  });
+  var rows = aoa.slice(1).map(function(r){
+    var o = {};
+    headers.forEach(function(h, i){ o[h] = (r[i] === undefined ? "" : String(r[i]).trim()); });
+    return o;
+  });
+  return { headers: headers, rows: rows };
+}
+
+function readFile(file){
+  return new Promise(function(resolve, reject){
+    var isSheet = /\.(xlsx|xls)$/i.test(file.name);
+    var fr = new FileReader();
+    fr.onerror = function(){ reject(new Error("Could not read " + file.name + ".")); };
+    fr.onload = function(){
+      try{
+        var data = isSheet ? parseSheet(new Uint8Array(fr.result)) : parseDelimited(fr.result);
+        data.name = file.name;
+        resolve(data);
+      } catch(e){ reject(e); }
+    };
+    if(isSheet) fr.readAsArrayBuffer(file); else fr.readAsText(file);
+  });
+}
+
+/* ---------- wiring the two slots ---------- */
+
+function bindSlot(slotId, inputId, promptId, assign){
+  var slot = document.getElementById(slotId);
+  var input = document.getElementById(inputId);
+
+  function take(file){
+    if(!file) return;
+    hideAlert();
+    readFile(file).then(function(data){
+      assign(data);
+      showLoaded(promptId, slot, data);
+      onFilesChanged();
+    }).catch(function(e){ showAlert(e.message); });
+  }
+
+  input.addEventListener("change", function(){ take(input.files[0]); });
+  ["dragenter","dragover"].forEach(function(ev){
+    slot.addEventListener(ev, function(e){ e.preventDefault(); slot.classList.add("is-over"); });
+  });
+  ["dragleave","drop"].forEach(function(ev){
+    slot.addEventListener(ev, function(e){ e.preventDefault(); slot.classList.remove("is-over"); });
+  });
+  slot.addEventListener("drop", function(e){ take(e.dataTransfer.files[0]); });
+}
+
+function showLoaded(promptId, slot, data){
+  var p = document.getElementById(promptId);
+  p.className = "slot-file";
+  p.textContent = data.name;
+  var meta = slot.querySelector(".slot-meta");
+  if(!meta){
+    meta = document.createElement("div");
+    meta.className = "slot-meta";
+    p.insertAdjacentElement("afterend", meta);
+  }
+  meta.textContent = data.rows.length.toLocaleString() + " rows · " + data.headers.length + " columns";
+}
+
+bindSlot("slotA", "fileA", "promptA", function(d){ A = d; });
+bindSlot("slotB", "fileB", "promptB", function(d){ B = d; });
+
+document.querySelectorAll("label.btn").forEach(function(l){
+  l.addEventListener("keydown", function(e){
+    if(e.key === "Enter" || e.key === " "){ e.preventDefault(); l.click(); }
+  });
+});
+
+/* ---------- setup after both files land ---------- */
+
+function sharedColumns(){
+  return A.headers.filter(function(h){ return B.headers.indexOf(h) !== -1; });
+}
+
+function onFilesChanged(){
+  if(!A || !B) return;
+  var shared = sharedColumns();
+  if(!shared.length){
+    showAlert("These two files share no column names, so there is nothing to line up. Check that both have a header row.");
+    return;
+  }
+  ignored = {};
+  buildKeySelect(shared);
+  document.getElementById("controls").classList.add("on");
+  compare();
+}
+
+function buildKeySelect(shared){
+  var sel = document.getElementById("keySelect");
+  sel.innerHTML = "";
+  var opt = document.createElement("option");
+  opt.value = "__index__";
+  opt.textContent = "row position";
+  sel.appendChild(opt);
+  shared.forEach(function(h){
+    var o = document.createElement("option");
+    o.value = h; o.textContent = h;
+    sel.appendChild(o);
+  });
+  var guess = shared.find(function(h){ return /(^|[_\s-])(id|key|no|num|number|ref|code)$/i.test(h) || /^(id|key)$/i.test(h); });
+  sel.value = guess || "__index__";
+  sel.onchange = compare;
+}
+
+/* ---------- the comparison ---------- */
+
+function compare(){
+  if(!A || !B) return;
+  var key = document.getElementById("keySelect").value;
+  var cols = sharedColumns();
+  var pairs = [], onlyA = [], onlyB = [];
+
+  if(key === "__index__"){
+    var n = Math.max(A.rows.length, B.rows.length);
+    for(var i = 0; i < n; i++){
+      if(i < A.rows.length && i < B.rows.length) pairs.push({ id: "row " + (i+2), a: A.rows[i], b: B.rows[i] });
+      else if(i < A.rows.length) onlyA.push({ id: "row " + (i+2), a: A.rows[i] });
+      else onlyB.push({ id: "row " + (i+2), b: B.rows[i] });
+    }
+  } else {
+    var mapB = {}, seen = {};
+    B.rows.forEach(function(r){
+      var k = r[key];
+      if(mapB[k] === undefined) mapB[k] = [];
+      mapB[k].push(r);
+    });
+    A.rows.forEach(function(r){
+      var k = r[key];
+      if(mapB[k] && mapB[k].length){
+        pairs.push({ id: k, a: r, b: mapB[k].shift() });
+        seen[k] = true;
+      } else {
+        onlyA.push({ id: k, a: r });
+      }
+    });
+    Object.keys(mapB).forEach(function(k){
+      mapB[k].forEach(function(r){ onlyB.push({ id: k, b: r }); });
+    });
+  }
+
+  var perCol = {};
+  cols.forEach(function(c){ perCol[c] = 0; });
+  pairs.forEach(function(p){
+    p.diffs = {};
+    cols.forEach(function(c){
+      if(String(p.a[c]) !== String(p.b[c])){
+        p.diffs[c] = true;
+        perCol[c]++;
+      }
+    });
+  });
+
+  model = { cols: cols, key: key, pairs: pairs, onlyA: onlyA, onlyB: onlyB, perCol: perCol };
+  renderChips();
+  renderAll();
+}
+
+function activeCols(){
+  return model.cols.filter(function(c){ return !ignored[c]; });
+}
+
+function changedPairs(){
+  var act = activeCols();
+  return model.pairs.filter(function(p){
+    return act.some(function(c){ return p.diffs[c]; });
+  });
+}
+
+/* ---------- rendering ---------- */
+
+function renderChips(){
+  var box = document.getElementById("chips");
+  box.innerHTML = "";
+  model.cols.forEach(function(c){
+    var b = document.createElement("button");
+    var n = model.perCol[c];
+    b.className = "chip" + (ignored[c] ? " muted" : "") + (n === 0 ? " clean" : "");
+    b.setAttribute("aria-pressed", ignored[c] ? "true" : "false");
+    b.innerHTML = '<span></span><span class="n"></span>';
+    b.firstChild.textContent = c;
+    b.lastChild.textContent = n === 0 ? "·" : n.toLocaleString();
+    b.onclick = function(){
+      ignored[c] = !ignored[c];
+      renderChips();
+      renderAll();
+    };
+    box.appendChild(b);
+  });
+  var muted = Object.keys(ignored).filter(function(k){ return ignored[k]; }).length;
+  document.getElementById("railHint").textContent = muted
+    ? muted + " column" + (muted > 1 ? "s" : "") + " ignored. Click again to bring one back."
+    : "The number beside each column is how many rows differ there.";
+}
+
+function bump(el, val){
+  if(el.textContent !== val){
+    el.textContent = val;
+    el.classList.remove("pulse");
+    void el.offsetWidth;
+    el.classList.add("pulse");
+  }
+}
+
+function renderAll(){
+  var chg = changedPairs();
+  var same = model.pairs.length - chg.length;
+  bump(document.getElementById("nChanged"), chg.length.toLocaleString());
+  bump(document.getElementById("nOnlyA"), model.onlyA.length.toLocaleString());
+  bump(document.getElementById("nOnlyB"), model.onlyB.length.toLocaleString());
+  bump(document.getElementById("nSame"), same.toLocaleString());
+
+  var act = activeCols().length;
+  var keyTxt = model.key === "__index__" ? "matched by row position" : 'matched on "' + model.key + '"';
+  document.getElementById("scopeNote").textContent =
+    keyTxt + " · comparing " + act + " of " + model.cols.length + " shared columns";
+
+  document.getElementById("verdict").classList.add("on");
+  document.getElementById("results").classList.add("on");
+  renderGrid();
+}
+
+function td(text, cls){
+  var c = document.createElement("td");
+  if(cls) c.className = cls;
+  c.textContent = (text === undefined || text === null || text === "") ? "—" : text;
+  return c;
+}
+
+function renderGrid(){
+  var host = document.getElementById("gridScroll");
+  host.innerHTML = "";
+
+  var chg = changedPairs();
+  var showChanged = (view === "changed" || view === "all");
+  var showA = (view === "onlyA" || view === "all");
+  var showB = (view === "onlyB" || view === "all");
+
+  var total = (showChanged ? chg.length : 0) + (showA ? model.onlyA.length : 0) + (showB ? model.onlyB.length : 0);
+  if(total === 0){
+    var e = document.createElement("p");
+    e.className = "empty";
+    e.textContent = view === "changed"
+      ? "No differences left in the columns you're comparing."
+      : "Nothing to show here.";
+    host.appendChild(e);
+    return;
+  }
+
+  var table = document.createElement("table");
+  var thead = document.createElement("thead");
+  var hr = document.createElement("tr");
+  var corner = document.createElement("th");
+  corner.textContent = model.key === "__index__" ? "ROW" : model.key.toUpperCase();
+  hr.appendChild(corner);
+  model.cols.forEach(function(c){
+    var th = document.createElement("th");
+    th.textContent = c;
+    if(ignored[c]) th.className = "ignored";
+    hr.appendChild(th);
+  });
+  thead.appendChild(hr);
+  table.appendChild(thead);
+
+  var tbody = document.createElement("tbody");
+  var cap = 400, count = 0;
+
+  function rowCells(tr, obj, diffs){
+    model.cols.forEach(function(c){
+      var cls = "";
+      if(ignored[c]) cls = "cell-ignored";
+      else if(diffs && diffs[c]) cls = "cell-diff";
+      tr.appendChild(td(obj[c], cls));
+    });
+  }
+
+  if(showChanged){
+    for(var i = 0; i < chg.length && count < cap; i++, count++){
+      var p = chg[i];
+      var d = {}; activeCols().forEach(function(c){ if(p.diffs[c]) d[c] = true; });
+      var ra = document.createElement("tr"); ra.className = "rowA";
+      ra.appendChild(td("A · " + p.id, "side"));
+      rowCells(ra, p.a, d);
+      tbody.appendChild(ra);
+      var rb = document.createElement("tr"); rb.className = "rowB";
+      rb.appendChild(td("B · " + p.id, "side"));
+      rowCells(rb, p.b, d);
+      tbody.appendChild(rb);
+    }
+  }
+  if(showA){
+    for(var j = 0; j < model.onlyA.length && count < cap; j++, count++){
+      var ta = document.createElement("tr"); ta.className = "only-a rowB";
+      ta.appendChild(td("A only · " + model.onlyA[j].id, "side"));
+      rowCells(ta, model.onlyA[j].a, null);
+      tbody.appendChild(ta);
+    }
+  }
+  if(showB){
+    for(var k = 0; k < model.onlyB.length && count < cap; k++, count++){
+      var tb2 = document.createElement("tr"); tb2.className = "only-b rowB";
+      tb2.appendChild(td("B only · " + model.onlyB[k].id, "side"));
+      rowCells(tb2, model.onlyB[k].b, null);
+      tbody.appendChild(tb2);
+    }
+  }
+
+  table.appendChild(tbody);
+  host.appendChild(table);
+
+  if(count >= cap && total > cap){
+    var more = document.createElement("p");
+    more.className = "empty";
+    more.textContent = "Showing the first " + cap + " of " + total.toLocaleString() + ". Download the report for the full list.";
+    host.appendChild(more);
+  }
+}
+
+document.querySelectorAll(".tab").forEach(function(t){
+  t.addEventListener("click", function(){
+    document.querySelectorAll(".tab").forEach(function(x){ x.setAttribute("aria-selected", "false"); });
+    t.setAttribute("aria-selected", "true");
+    view = t.dataset.view;
+    renderGrid();
+  });
+});
+
+/* ---------- export ---------- */
+
+function q(v){
+  v = (v === undefined || v === null) ? "" : String(v);
+  return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+}
+
+document.getElementById("exportBtn").addEventListener("click", function(){
+  if(!model) return;
+  var act = activeCols();
+  var lines = [["status", "key", "column", "value_in_A", "value_in_B"].join(",")];
+  changedPairs().forEach(function(p){
+    act.forEach(function(c){
+      if(p.diffs[c]) lines.push(["changed", q(p.id), q(c), q(p.a[c]), q(p.b[c])].join(","));
+    });
+  });
+  model.onlyA.forEach(function(r){ lines.push(["only_in_A", q(r.id), "", "", ""].join(",")); });
+  model.onlyB.forEach(function(r){ lines.push(["only_in_B", q(r.id), "", "", ""].join(",")); });
+
+  var blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement("a");
+  a.href = url;
+  a.download = "sheetdiff-report.csv";
+  a.click();
+  setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
+});
+
+/* ---------- alerts ---------- */
+
+function showAlert(msg){
+  var el = document.getElementById("alert");
+  el.textContent = msg;
+  el.classList.add("on");
+}
+function hideAlert(){ document.getElementById("alert").classList.remove("on"); }
+
+/* ---------- sample data ---------- */
+
+var SAMPLE_A =
+"TradeID,Account,Symbol,Quantity,Price,Currency,Status,ExtractedAt\n" +
+"T-10041,ACC-8812,BHP.AX,1200,44.15,AUD,SETTLED,2026-08-19T06:01:22\n" +
+"T-10042,ACC-8812,CBA.AX,300,168.40,AUD,SETTLED,2026-08-19T06:01:22\n" +
+"T-10043,ACC-4471,WES.AX,850,72.05,AUD,PENDING,2026-08-19T06:01:22\n" +
+"T-10044,ACC-4471,RIO.AX,140,119.80,AUD,SETTLED,2026-08-19T06:01:22\n" +
+"T-10045,ACC-9903,NAB.AX,2000,38.62,AUD,SETTLED,2026-08-19T06:01:22\n" +
+"T-10046,ACC-9903,TLS.AX,5400,4.01,AUD,PENDING,2026-08-19T06:01:22\n" +
+"T-10047,ACC-2210,WOW.AX,610,35.77,AUD,SETTLED,2026-08-19T06:01:22\n" +
+"T-10048,ACC-2210,CSL.AX,75,289.30,AUD,SETTLED,2026-08-19T06:01:22\n" +
+"T-10049,ACC-5566,ANZ.AX,1100,29.44,AUD,FAILED,2026-08-19T06:01:22\n" +
+"T-10050,ACC-5566,QAN.AX,3300,6.18,AUD,SETTLED,2026-08-19T06:01:22\n";
+
+var SAMPLE_B =
+"TradeID,Account,Symbol,Quantity,Price,Currency,Status,ExtractedAt\n" +
+"T-10041,ACC-8812,BHP.AX,1200,44.15,AUD,SETTLED,2026-08-19T09:47:03\n" +
+"T-10042,ACC-8812,CBA.AX,300,168.55,AUD,SETTLED,2026-08-19T09:47:03\n" +
+"T-10043,ACC-4471,WES.AX,850,72.05,AUD,SETTLED,2026-08-19T09:47:03\n" +
+"T-10044,ACC-4471,RIO.AX,140,119.80,AUD,SETTLED,2026-08-19T09:47:03\n" +
+"T-10046,ACC-9903,TLS.AX,5400,4.01,AUD,SETTLED,2026-08-19T09:47:03\n" +
+"T-10047,ACC-2210,WOW.AX,610,35.77,AUD,SETTLED,2026-08-19T09:47:03\n" +
+"T-10048,ACC-2210,CSL.AX,75,291.10,AUD,SETTLED,2026-08-19T09:47:03\n" +
+"T-10049,ACC-5566,ANZ.AX,1150,29.44,AUD,SETTLED,2026-08-19T09:47:03\n" +
+"T-10050,ACC-5566,QAN.AX,3300,6.18,AUD,SETTLED,2026-08-19T09:47:03\n" +
+"T-10051,ACC-7734,FMG.AX,900,21.36,AUD,PENDING,2026-08-19T09:47:03\n";
+
+document.getElementById("sampleBtn").addEventListener("click", function(){
+  hideAlert();
+  A = parseDelimited(SAMPLE_A); A.name = "trades_baseline.csv";
+  B = parseDelimited(SAMPLE_B); B.name = "trades_rerun.csv";
+  showLoaded("promptA", document.getElementById("slotA"), A);
+  showLoaded("promptB", document.getElementById("slotB"), B);
+  onFilesChanged();
+});
+</script>
+</body>
+</html>
